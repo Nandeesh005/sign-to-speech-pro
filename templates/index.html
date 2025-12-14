@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sign to Speech Pro (Python ML)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    
+    <!-- MediaPipe Dependencies -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        body { font-family: 'Plus Jakarta Sans', sans-serif; background-color: #f8fafc; }
+        .camera-box { position: relative; background: #0f172a; border-radius: 1rem; overflow: hidden; aspect-ratio: 16/9; box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1); }
+        
+        /* Mirror Class for Video & Canvas */
+        .mirrored { transform: scaleX(-1); }
+        
+        video, canvas { width: 100%; height: 100%; object-fit: cover; }
+        .btn-action { transition: all 0.1s; }
+        .btn-action:active { transform: scale(0.95); }
+        
+        /* Pulse Animations */
+        @keyframes pulse-ring { 0% { stroke-dashoffset: 251.2; } 100% { stroke-dashoffset: 0; } }
+        .progress-active { animation: pulse-ring 1.5s linear forwards; }
+        .progress-ring__circle { transform: rotate(-90deg); transform-origin: 50% 50%; }
+        @keyframes flash-green { 0% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.7); border-color: rgba(34, 197, 94, 0.7); } 70% { box-shadow: 0 0 0 20px rgba(34, 197, 94, 0); border-color: rgba(34, 197, 94, 0); } 100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0); border-color: transparent; } }
+        .success-pulse { animation: flash-green 1s ease-out; border: 4px solid #22c55e; }
+    </style>
+</head>
+<body class="p-4 md:p-8 min-h-screen text-slate-800">
+
+    <header class="max-w-6xl mx-auto mb-6 flex justify-between items-center gap-4">
+        <div class="flex items-center gap-3">
+            <div class="w-12 h-12 bg-blue-600 rounded-xl flex items-center justify-center text-white text-2xl shadow-lg">👋</div>
+            <div>
+                <h1 class="text-2xl font-bold text-slate-900">Sign-to-Speech <span class="text-blue-600">Pro</span></h1>
+                <p class="text-xs text-slate-500 font-bold uppercase tracking-wide">Multilingual Support (Python)</p>
+            </div>
+        </div>
+        <div class="flex gap-2">
+            <button onclick="switchMode('translate')" id="tab-translate" class="px-4 py-2 rounded-lg text-sm font-bold text-white bg-blue-600 shadow-md transition-all">Translate</button>
+            <button onclick="switchMode('learn')" id="tab-learn" class="px-4 py-2 rounded-lg text-sm font-bold text-slate-500 bg-white border hover:bg-slate-50 transition-all">🎓 Learn</button>
+        </div>
+    </header>
+
+    <main class="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <!-- LEFT: CAMERA -->
+        <section class="lg:col-span-7 space-y-4">
+            <div class="camera-box group border-4 border-transparent transition-all duration-300" id="camera-border">
+                <video id="input_video" class="w-full h-full object-cover opacity-60 mirrored" playsinline></video>
+                <canvas id="output_canvas" class="absolute top-0 left-0 w-full h-full mirrored"></canvas>
+                
+                <div class="absolute top-4 left-4 bg-black/60 backdrop-blur-sm border border-white/10 px-4 py-2 rounded-lg z-10">
+                    <p class="text-[10px] text-blue-300 font-bold uppercase tracking-wider">Detecting</p>
+                    <p id="hud-gesture" class="text-3xl font-bold text-white">Waiting...</p>
+                </div>
+                
+                <button onclick="toggleMirror()" class="absolute top-4 right-4 bg-black/40 hover:bg-black/60 text-white p-2 rounded-lg z-20" title="Toggle Mirror">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"></path></svg>
+                </button>
+
+                <div id="auto-trigger-overlay" class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 hidden flex-col items-center z-30">
+                    <div class="relative w-24 h-24">
+                        <svg class="w-full h-full" viewBox="0 0 100 100">
+                            <circle class="text-gray-700 stroke-current" stroke-width="8" cx="50" cy="50" r="40" fill="transparent"></circle>
+                            <circle id="trigger-progress" class="text-green-500 progress-ring__circle stroke-current" stroke-width="8" stroke-linecap="round" cx="50" cy="50" r="40" fill="transparent" stroke-dasharray="251.2" stroke-dashoffset="251.2"></circle>
+                        </svg>
+                        <div class="absolute inset-0 flex items-center justify-center text-white font-bold text-sm">SPEAKING</div>
+                    </div>
+                </div>
+
+                <div id="learn-overlay" class="absolute bottom-4 left-0 right-0 flex justify-center hidden z-30">
+                    <div class="bg-white/90 backdrop-blur-md px-6 py-3 rounded-full shadow-2xl border-2 border-blue-100 flex items-center gap-4">
+                        <span class="text-slate-500 text-sm font-bold uppercase">Show:</span>
+                        <span id="challenge-word" class="text-2xl font-extrabold text-blue-600">...</span>
+                    </div>
+                </div>
+
+                 <div id="camera-loading" class="absolute inset-0 flex flex-col items-center justify-center z-20 bg-slate-900">
+                    <div class="animate-spin rounded-full h-10 w-10 border-4 border-blue-500 border-t-transparent mb-4"></div>
+                    <p class="text-white font-bold">Starting Camera...</p>
+                </div>
+            </div>
+
+            <!-- Controls -->
+            <div id="translate-controls" class="space-y-4">
+                <div class="grid grid-cols-2 gap-4">
+                    <button onclick="addDetectedWord()" class="btn-action h-12 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold shadow-lg flex items-center justify-center gap-2">➕ Add Gesture</button>
+                    <button onclick="clearLastWord()" class="btn-action h-12 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl font-bold shadow-sm flex items-center justify-center gap-2">↩️ Undo Last</button>
+                </div>
+                <div class="bg-indigo-50 border border-indigo-100 rounded-xl p-4 flex items-center justify-between">
+                    <div class="flex items-center gap-3">
+                        <div class="bg-indigo-600 text-white w-8 h-8 rounded-full flex items-center justify-center text-xs">⚡</div>
+                        <div>
+                            <p class="text-sm font-bold text-indigo-900">Hands-Free Mode</p>
+                            <p class="text-xs text-indigo-600">Hold "Okay" sign to auto-speak</p>
+                        </div>
+                    </div>
+                    <inputtype="checkbox" id="hands-free-toggle" class="h-5 w-5 text-indigo-600" onchange="toggleHandsFree()">
+                </div>
+            </div>
+
+            <!-- Learn Controls -->
+            <div id="learn-controls" class="hidden grid grid-cols-2 gap-4">
+                <div class="bg-white p-4 rounded-xl border border-slate-200 flex items-center justify-between">
+                    <span class="text-xs font-bold text-slate-400 uppercase">Score</span>
+                    <span id="score-display" class="text-3xl font-black text-blue-600">0</span>
+                </div>
+                <button onclick="nextChallenge()" class="btn-action bg-purple-600 hover:bg-purple-700 text-white rounded-xl font-bold text-lg shadow-lg flex items-center justify-center gap-2">🎲 Next Word</button>
+            </div>
+        </section>
+
+        <!-- RIGHT: OUTPUT -->
+        <section class="lg:col-span-5 flex flex-col gap-6">
+            <div id="panel-translate" class="bg-white rounded-2xl p-6 shadow-xl border border-slate-200 flex flex-col">
+                <h2 class="text-lg font-bold text-slate-800 mb-4 flex items-center gap-2">Translation Hub</h2>
+                <textarea id="sentence-box" class="w-full h-28 p-4 bg-slate-50 border border-slate-200 rounded-xl outline-none text-lg text-slate-800 resize-none mb-4" placeholder="Gestures appear here..."></textarea>
+
+                <div class="space-y-3">
+                    <selectid="language-select" class="w-full h-10 px-4 bg-white border border-slate-300 rounded-lg text-slate-700 font-semibold text-sm outline-none cursor-pointer">
+                        <option value='{"voice":"Kore", "lang":"English", "code":"en-US"}'>🇺🇸 English</option>
+                        <option value='{"voice":"Puck", "lang":"Kannada"}'>🇮🇳 Kannada (ಕನ್ನಡ)</option>
+                        <option value='{"voice":"Puck", "lang":"Sanskrit"}'>🇮🇳 Sanskrit (संस्कृत)</option>
+                        <option value='{"voice":"Puck", "lang":"Hindi"}'>🇮🇳 Hindi (हिंदी)</option>
+                        <option value='{"voice":"Aoede", "lang":"Spanish"}'>🇪🇸 Spanish</option>
+                        <option value='{"voice":"Charon", "lang":"French"}'>🇫🇷 French</option>
+                    </select>
+
+                    <button id="convert-btn" onclick="processSpeech()" class="btn-action w-full h-14 bg-slate-900 hover:bg-slate-800 text-white rounded-xl font-bold text-lg shadow-xl flex items-center justify-center gap-3">
+                        <span id="btn-text">Translate & Speak</span>
+                    </button>
+                    <audio id="audio-player" class="hidden" controls></audio>
+                </div>
+                <div id="status-message" class="hidden mt-4 p-3 bg-blue-50 text-blue-700 text-sm font-medium rounded-lg text-center border border-blue-100"></div>
+            </div>
+
+            <!-- Custom Trainer -->
+            <div class="p-5 bg-indigo-600 rounded-2xl text-white shadow-lg space-y-4">
+                <div class="flex justify-between items-center">
+                     <h2 class="text-sm font-bold">✏️ Custom Signs</h2>
+                     <span id="trainer-target" class="text-[10px] bg-indigo-700 px-2 py-1 rounded opacity-80">Target: None</span>
+                </div>
+                <div class="flex gap-2">
+                    <input id="custom-word-input" type="text" placeholder="Word..." class="flex-grow h-10 px-3 rounded-lg text-slate-800 text-sm" />
+                    <button onclick="saveCustomGesture()" class="bg-white text-indigo-600 px-4 rounded-lg font-bold text-sm">Save</button>
+                </div>
+                <ul id="saved-signs-list" class="space-y-1 text-xs opacity-80 max-h-20 overflow-y-auto"></ul>
+            </div>
+        </section>
+    </main>
+
+    <script>
+        // DOM Elements
+        const hudGesture = document.getElementById('hud-gesture');
+        const sentenceBox = document.getElementById('sentence-box');
+        const convertBtn = document.getElementById('convert-btn');
+        const btnText = document.getElementById('btn-text');
+        const audioPlayer = document.getElementById('audio-player');
+        const videoElement = document.getElementById('input_video');
+        const canvasElement = document.getElementById('output_canvas');
+        const canvasCtx = canvasElement.getContext('2d');
+        const statusMsg = document.getElementById('status-message');
+        const cameraBorder = document.getElementById('camera-border');
+        const trainerTarget = document.getElementById('trainer-target');
+        const customWordInput = document.getElementById('custom-word-input');
+        
+        let currentDetectedGesture = "Waiting...";
+        let lastValidGesture = null;
+        let stabilityCounter = 0;
+        const STABILITY_THRESHOLD = 3; 
+        let customGestures = JSON.parse(localStorage.getItem('customSigns') || '{}');
+        let isSpeaking = false;
+        let isHandsFree = false;
+        let triggerTimer = 0;
+        let triggerAnimation;
+        let currentMode = 'translate';
+        let currentChallenge = null;
+        let score = 0;
+        let lastPredictionTime = 0;
+        const PREDICTION_INTERVAL = 300; 
+
+        function updateStatus(message, type = 'info') {
+            statusMsg.textContent = message;
+            statusMsg.classList.remove('hidden', 'bg-red-50', 'text-red-700', 'bg-blue-50', 'text-blue-700', 'bg-green-50', 'text-green-700');
+            if (type === 'error') statusMsg.classList.add('bg-red-50', 'text-red-700');
+            else if (type === 'success') statusMsg.classList.add('bg-green-50', 'text-green-700');
+            else statusMsg.classList.add('bg-blue-50', 'text-blue-700');
+            setTimeout(() => statusMsg.classList.add('hidden'), 5000);
+        }
+
+        function toggleMirror() {
+            videoElement.classList.toggle('mirrored');
+            canvasElement.classList.toggle('mirrored');
+        }
+
+        // --- PYTHON COMMUNICATION ---
+        async function predictWithPython(landmarks) {
+            const now = Date.now();
+            if (now - lastPredictionTime < PREDICTION_INTERVAL) return; 
+            lastPredictionTime = now;
+
+            try {
+                const response = await fetch('/predict_gesture', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ landmarks: landmarks })
+                });
+                const data = await response.json();
+                processDetection(data.gesture);
+            } catch (e) {
+                console.error("Python prediction failed:", e);
+            }
+        }
+
+        function processDetection(gestureName) {
+            const mappedName = customGestures[gestureName] || gestureName;
+
+            if (mappedName === currentDetectedGesture) stabilityCounter++;
+            else { stabilityCounter = 0; currentDetectedGesture = mappedName; }
+
+            if (stabilityCounter > STABILITY_THRESHOLD) {
+                hudGesture.textContent = currentDetectedGesture;
+                hudGesture.classList.add('text-green-400');
+                hudGesture.classList.remove('text-white');
+                lastValidGesture = currentDetectedGesture;
+                trainerTarget.textContent = `Target: ${lastValidGesture}`;
+
+                if (currentMode === 'learn' && currentChallenge) {
+                    checkChallenge(currentDetectedGesture);
+                }
+
+                if (isHandsFree && currentDetectedGesture === "Okay" && !isSpeaking && currentMode === 'translate') {
+                    startHandsFreeTimer();
+                } else {
+                    stopHandsFreeTimer();
+                }
+            } else {
+                 if(stabilityCounter == 0) {
+                     hudGesture.classList.remove('text-green-400');
+                     hudGesture.classList.add('text-white');
+                     stopHandsFreeTimer();
+                 }
+            }
+        }
+
+        // --- HANDLER LOGIC ---
+        function toggleHandsFree() {
+            isHandsFree = document.getElementById('hands-free-toggle').checked;
+            const overlay = document.getElementById('auto-trigger-overlay');
+            if(isHandsFree) { overlay.classList.remove('hidden'); overlay.classList.add('flex'); }
+            else { overlay.classList.add('hidden'); overlay.classList.remove('flex'); }
+        }
+
+        function startHandsFreeTimer() {
+            const ring = document.getElementById('trigger-progress');
+            if (ring.classList.contains('progress-active')) return;
+            ring.classList.add('progress-active');
+            
+            clearTimeout(triggerAnimation);
+            triggerAnimation = setTimeout(() => {
+                if (currentDetectedGesture === "Okay" && isHandsFree) {
+                    processSpeech();
+                    ring.classList.remove('progress-active');
+                    isSpeaking = true;
+                    setTimeout(() => isSpeaking = false, 3000);
+                }
+            }, 1500);
+        }
+
+        function stopHandsFreeTimer() {
+            const ring = document.getElementById('trigger-progress');
+            ring.classList.remove('progress-active');
+            clearTimeout(triggerAnimation);
+        }
+
+        function onResults(results) {
+            document.getElementById('camera-loading').classList.add('hidden');
+            canvasElement.width = videoElement.videoWidth;
+            canvasElement.height = videoElement.videoHeight;
+            canvasCtx.save();
+            canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+            canvasCtx.drawImage(results.image, 0, 0, canvasElement.width, canvasElement.height);
+
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                // Send first hand to Python for prediction
+                const landmarks = results.multiHandLandmarks[0];
+                predictWithPython(landmarks);
+
+                for (const lms of results.multiHandLandmarks) {
+                    drawConnectors(canvasCtx, lms, HAND_CONNECTIONS, {color: '#3B82F6', lineWidth: 4});
+                    drawLandmarks(canvasCtx, lms, {color: '#EF4444', lineWidth: 2, radius: 4});
+                }
+            }
+            canvasCtx.restore();
+        }
+
+        // --- AUDIO/TRANSLATION ---
+        function base64ToArrayBuffer(base64) {
+            const binaryString = atob(base64);
+            const len = binaryString.length;
+            const bytes = new Uint8Array(len);
+            for (let i = 0; i < len; i++) bytes[i] = binaryString.charCodeAt(i);
+            return bytes.buffer;
+        }
+
+        function pcmToWav(pcmData, sampleRate = 24000) {
+            const numChannels = 1;
+            const bitsPerSample = 16;
+            const blockAlign = numChannels * bitsPerSample / 8;
+            const byteRate = sampleRate * blockAlign;
+            const dataLength = pcmData.byteLength;
+            const fileSize = 36 + dataLength;
+            const buffer = new ArrayBuffer(44);
+            const view = new DataView(buffer);
+            let offset = 0;
+            function writeString(s) { for (let i = 0; i < s.length; i++) { view.setUint8(offset++, s.charCodeAt(i)); } }
+            writeString('RIFF'); view.setUint32(offset, fileSize, true); offset += 4;
+            writeString('WAVE'); writeString('fmt '); view.setUint32(offset, 16, true); offset += 4; 
+            view.setUint16(offset, 1, true); offset += 2; view.setUint16(offset, numChannels, true); offset += 2;
+            view.setUint32(offset, sampleRate, true); offset += 4; view.setUint32(offset, byteRate, true); offset += 4;
+            view.setUint16(offset, blockAlign, true); offset += 2; view.setUint16(offset, bitsPerSample, true); offset += 2;
+            writeString('data'); view.setUint32(offset, dataLength, true); offset += 4;
+            const combinedBuffer = new Uint8Array(buffer.byteLength + dataLength);
+            combinedBuffer.set(new Uint8Array(buffer), 0);
+            combinedBuffer.set(new Uint8Array(pcmData), buffer.byteLength);
+            return new Blob([combinedBuffer], { type: 'audio/wav' });
+        }
+
+        async function processSpeech() {
+            let text = sentenceBox.value.trim();
+            if (!text && !(isHandsFree && currentDetectedGesture === "Okay")) return alert("Add gestures first.");
+            if (!text) text = "Okay"; 
+
+            convertBtn.disabled = true;
+            btnText.textContent = "Processing...";
+            updateStatus("Processing with AI...", 'info');
+
+            try {
+                const config = JSON.parse(document.getElementById('language-select').value);
+                
+                const response = await fetch('/process_speech', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        text: text,
+                        lang: config.lang,
+                        voice: config.voice
+                    })
+                });
+
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.error || "Server Error");
+
+                const wavBlob = pcmToWav(base64ToArrayBuffer(data.audio_base64), 24000);
+                const audioUrl = URL.createObjectURL(wavBlob);
+                audioPlayer.src = audioUrl;
+                await audioPlayer.play();
+                updateStatus("Playing Audio...", 'success');
+
+            } catch (e) {
+                console.error(e);
+                updateStatus("Error: " + e.message, 'error');
+            } finally {
+                convertBtn.disabled = false;
+                btnText.textContent = "Translate & Speak";
+            }
+        }
+
+        // --- UTILS ---
+        function addDetectedWord() { if(currentDetectedGesture !== "Waiting...") sentenceBox.value = (sentenceBox.value.trim() ? sentenceBox.value.trim() + " " : "") + currentDetectedGesture; }
+        function clearLastWord() { const words = sentenceBox.value.trim().split(" "); words.pop(); sentenceBox.value = words.join(" "); }
+
+        function saveCustomGesture() {
+            const word = customWordInput.value.trim();
+            if (!word || !lastValidGesture || lastValidGesture === "Waiting...") return alert("Perform a gesture first.");
+            const baseKey = Object.keys(customGestures).find(key => customGestures[key] === lastValidGesture) || lastValidGesture;
+            customGestures[baseKey] = word;
+            localStorage.setItem('customSigns', JSON.stringify(customGestures));
+            customWordInput.value = '';
+            trainerTarget.textContent = `Saved: ${word}`;
+            renderSavedSigns();
+        }
+
+        function renderSavedSigns() {
+            const list = document.getElementById('saved-signs-list');
+            list.innerHTML = '';
+            Object.keys(customGestures).forEach(key => {
+                const val = customGestures[key];
+                const li = document.createElement('li');
+                li.className = "flex justify-between bg-white/10 p-2 rounded";
+                li.innerHTML = `<span>${key} ➔ <b>${val}</b></span> <button onclick="deleteCustom('${key}')" class="text-red-300 hover:text-white">×</button>`;
+                list.appendChild(li);
+            });
+        }
+        function deleteCustom(key) { delete customGestures[key]; localStorage.setItem('customSigns', JSON.stringify(customGestures)); renderSavedSigns(); }
+
+        function switchMode(mode) {
+            currentMode = mode;
+            const tabT = document.getElementById('tab-translate');
+            const tabL = document.getElementById('tab-learn');
+            const panelT = document.getElementById('panel-translate');
+            const tControls = document.getElementById('translate-controls');
+            const lControls = document.getElementById('learn-controls');
+
+            if (mode === 'learn') {
+                tabL.className = "px-4 py-2 rounded-lg text-sm font-bold text-white bg-blue-600 shadow-md transition-all";
+                tabT.className = "px-4 py-2 rounded-lg text-sm font-bold text-slate-500 bg-white border hover:bg-slate-50 transition-all";
+                panelT.classList.add('hidden');
+                tControls.classList.add('hidden');
+                lControls.classList.remove('hidden');
+                document.getElementById('learn-overlay').classList.remove('hidden');
+                nextChallenge();
+            } else {
+                tabT.className = "px-4 py-2 rounded-lg text-sm font-bold text-white bg-blue-600 shadow-md transition-all";
+                tabL.className = "px-4 py-2 rounded-lg text-sm font-bold text-slate-500 bg-white border hover:bg-slate-50 transition-all";
+                panelT.classList.remove('hidden');
+                tControls.classList.remove('hidden');
+                lControls.classList.add('hidden');
+                document.getElementById('learn-overlay').classList.add('hidden');
+                cameraBorder.classList.remove('success-pulse');
+            }
+        }
+
+        function nextChallenge() {
+            const allGestures = [...["Hello", "Yes", "No", "Peace", "Okay"], ...Object.values(customGestures)];
+            const randomIdx = Math.floor(Math.random() * allGestures.length);
+            currentChallenge = allGestures[randomIdx];
+            document.getElementById('challenge-word').textContent = currentChallenge;
+            cameraBorder.classList.remove('success-pulse');
+        }
+        
+        function checkChallenge(detected) {
+            if (detected === currentChallenge) {
+                score += 10;
+                document.getElementById('score-display').textContent = score;
+                currentChallenge = null;
+                cameraBorder.classList.add('success-pulse');
+                setTimeout(nextChallenge, 1500);
+            }
+        }
+
+        window.onload = () => {
+            renderSavedSigns();
+            const hands = new Hands({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+            hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.7, minTrackingConfidence: 0.7, selfieMode: true });
+            hands.onResults(onResults);
+            
+            const camera = new Camera(videoElement, {
+                onFrame: async () => { await hands.send({image: videoElement}); },
+                width: 640, height: 360
+            });
+            
+            camera.start().catch(err => {
+                console.error("Camera Error", err);
+                document.getElementById('loading-content').classList.add('hidden');
+            });
+        };
+    </script>
+</body>
+</html>
